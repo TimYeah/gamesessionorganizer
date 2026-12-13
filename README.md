@@ -15,7 +15,7 @@ npm run dev:server                # API sur http://localhost:3000
 npm run dev:client                # interface sur http://localhost:5173
 ```
 
-Node 22+ requis. Stack : TypeScript, Express, SQLite (better-sqlite3 + Drizzle), Zod, React + Vite, Vitest.
+Node 22.13 ou plus requis (`nvm install` lit `.nvmrc`). Stack : TypeScript, Express, SQLite (better-sqlite3 + Drizzle), Zod, React + Vite, Vitest.
 
 ## État
 

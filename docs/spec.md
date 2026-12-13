@@ -176,7 +176,7 @@ Format d'erreur commun : `{ "error": { "code": "VALIDATION_ERROR", "message": "�
 
 | Méthode | Route | Entrée → sortie | Règles |
 | --- | --- | --- | --- |
-| GET | `/api/admin/players?active=` | → liste des joueurs (avec jeux suivis) | R4 |
+| GET | `/api/admin/players?active=` | → tableau JSON de Player, sans enveloppe (avec jeux suivis) | R4 |
 | POST | `/api/admin/players` | `name`, `contactMethod?`, `contactInfo?`, `notifyWeights?`, `followedGameIds?` → 201, joueur + `token` + `url` | R1–R3 |
 | PATCH | `/api/admin/players/:id` | mêmes champs, tous optionnels → joueur | R1, R2, R7 |
 | POST | `/api/admin/players/:id/deactivate` et `/activate` | → joueur | R4 |
@@ -232,14 +232,15 @@ URLs de l'interface : `/p/{token}` (portail), `/p/{token}/edit` (profil), `/s/{s
 
 22 stories, réparties en 7 lots à développer dans l'ordre ; chaque critère devient au moins un test. Les critères suivent la forme « Étant donné → Quand → Alors », abrégée.
 
+Cloisonnement : chaque story qui introduit une route d'administration sur une ressource identifiée (`:id`) inclut le critère « ressource d'un autre organisateur → 404, et rien n'est modifié » (R23), testé au moment où la route arrive.
+
 ### Lot 1 — Socle
 
 **US-01 — Authentification de l'organisateur.** En tant qu'organisateur, je veux que l'administration soit protégée par mon jeton.
 
-- Sans en-tête ou avec un jeton inconnu → toute route `/api/admin/*` répond 401.
-- Avec le bon jeton → la route répond et ne renvoie que les données de cet organisateur.
-- Deux organisateurs en base → une ressource de l'autre répond 404 (lecture, modification, actions).
-- Le jeton n'est stocké qu'en haché ; le script de seed affiche le jeton en clair une seule fois.
+- Sans en-tête, avec un jeton inconnu ou avec un en-tête mal formé (sans `Bearer`, `Bearer` vide) → toute route `/api/admin/*` répond 401, y compris une route d'administration qui n'existe pas. L'authentification passe avant la recherche de la ressource et avant la validation.
+- Avec le bon jeton → `GET /api/admin/players` répond 200 et ne renvoie que les joueurs de cet organisateur.
+- Le jeton n'est stocké qu'en haché, aucune colonne ne le contient en clair ; le script de seed l'affiche une seule fois.
 
 **US-02 — Génération de jetons et de slugs.** (Unitaire.)
 

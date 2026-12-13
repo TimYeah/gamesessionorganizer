@@ -1,14 +1,14 @@
 /**
  * US-01 — Authentification de l'organisateur (spec, lot 1).
  *
- * Règles citées : R23 (jeton organisateur haché, 404 jamais 403), « Stack et conventions »
- * (toute route d'administration filtre par organizer_id ; ressource d'un autre organisateur → 404),
- * « Contrats d'API » (401 UNAUTHORIZED si jeton absent ou invalide ; 404 NOT_FOUND).
+ * Règles citées : R23 (jeton organisateur haché), « Stack et conventions » (toute route
+ * d'administration filtre par organizer_id), « Contrats d'API » (401 UNAUTHORIZED si jeton absent
+ * ou invalide ; 404 NOT_FOUND). Le cloisonnement « ressource d'un autre organisateur → 404 »
+ * est testé dans chaque story qui introduit une route sur :id (paragraphe « Cloisonnement »).
  *
- * Dépendances : les critères « bon jeton » et « autre organisateur » ont besoin de routes
- * d'administration réelles de la spec : GET /api/admin/players, PATCH /api/admin/players/:id,
- * POST /api/admin/players/:id/deactivate et GET /api/admin/periods/:id.
- * Le critère 401 ne demande qu'une protection de tout le préfixe /api/admin.
+ * Dépendances : le critère 401 ne demande qu'une protection de tout le préfixe /api/admin
+ * (l'authentification passe avant la recherche de la ressource et avant la validation) ;
+ * les cas 200 ne dépendent que de GET /api/admin/players.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -21,7 +21,7 @@ import { Player } from '@gamenight/shared';
 import { bearer, createTestContext, type TestContext } from '../helpers/context.js';
 import { makeGame, makeOrganizer, makePeriod, makePlayer, makeSession } from '../factories/index.js';
 import { createDb } from '../../src/db/client.js';
-import { organizers, players } from '../../src/db/schema.js';
+import { organizers } from '../../src/db/schema.js';
 import { sha256 } from '../../src/lib/hash.js';
 import { newId } from '../../src/lib/ids.js';
 import { seedOrganizer } from '../../src/seed.js';
@@ -85,6 +85,8 @@ const ADMIN_ROUTES: [Method, string][] = [
   ['GET', '/api/admin/signup-links'],
   ['POST', '/api/admin/signup-links'],
   ['POST', '/api/admin/signup-links/:link/revoke'],
+  // Route d'administration qui n'existe pas : 401 aussi (US-01).
+  ['GET', '/api/admin/inexistant'],
 ];
 
 describe('US-01 — Authentification de l\'organisateur', () => {
@@ -180,71 +182,19 @@ describe('US-01 — Authentification de l\'organisateur', () => {
       expect((resB.body as Player[]).map((p) => p.id)).toEqual([b1.id]);
     });
 
+    it('US-01 / R23 — une route d\'administration inexistante répond 404 NOT_FOUND avec le bon jeton', async () => {
+      const { token } = makeOrganizer(ctx.db);
+      const res = await ctx.http().get('/api/admin/inexistant').set(bearer(token));
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('NOT_FOUND');
+    });
+
     it('US-01 / R23 — le jeton affiché par le seed donne accès à l\'administration', async () => {
       const { organizerId, token } = seedOrganizer(ctx.db, 'Phil');
       const player = makePlayer(ctx.db, organizerId);
       const res = await ctx.http().get('/api/admin/players').set(bearer(token));
       expect(res.status).toBe(200);
       expect((res.body as Player[]).map((p) => p.id)).toEqual([player.id]);
-    });
-  });
-
-  describe('Ressource d\'un autre organisateur → 404 NOT_FOUND, jamais 403', () => {
-    function twoOrganizers() {
-      const a = makeOrganizer(ctx.db, { name: 'Phil' });
-      const b = makeOrganizer(ctx.db, { name: 'Autre' });
-      return { a, b };
-    }
-
-    it('US-01 / R23 — lecture : GET /api/admin/periods/:id d\'une période de l\'autre répond 404', async () => {
-      const { a, b } = twoOrganizers();
-      const own = makePeriod(ctx.db, a.organizer.id, { title: 'Mars 2026' });
-      const theirs = makePeriod(ctx.db, b.organizer.id, { title: 'Période secrète' });
-
-      const ok = await ctx.http().get(`/api/admin/periods/${own.id}`).set(bearer(a.token));
-      expect(ok.status).toBe(200);
-
-      const res = await ctx.http().get(`/api/admin/periods/${theirs.id}`).set(bearer(a.token));
-      expect(res.status).toBe(404);
-      expect(res.body.error.code).toBe('NOT_FOUND');
-      expect(JSON.stringify(res.body)).not.toContain('Période secrète');
-    });
-
-    it('US-01 / R23 — modification : PATCH /api/admin/players/:id d\'un joueur de l\'autre répond 404 et ne change rien', async () => {
-      const { a, b } = twoOrganizers();
-      const own = makePlayer(ctx.db, a.organizer.id, { name: 'Alice' });
-      const theirs = makePlayer(ctx.db, b.organizer.id, { name: 'Bastien' });
-
-      const ok = await ctx.http().patch(`/api/admin/players/${own.id}`).set(bearer(a.token)).send({ name: 'Alicia' });
-      expect(ok.status).toBe(200);
-
-      const res = await ctx
-        .http()
-        .patch(`/api/admin/players/${theirs.id}`)
-        .set(bearer(a.token))
-        .send({ name: 'Piraté' });
-      expect(res.status).toBe(404);
-      expect(res.body.error.code).toBe('NOT_FOUND');
-      expect(JSON.stringify(res.body)).not.toContain('Bastien');
-
-      const row = ctx.db.select().from(players).where(eq(players.id, theirs.id)).get();
-      expect(row?.name).toBe('Bastien');
-    });
-
-    it('US-01 / R23 — action : POST /api/admin/players/:id/deactivate d\'un joueur de l\'autre répond 404 et ne change rien', async () => {
-      const { a, b } = twoOrganizers();
-      const own = makePlayer(ctx.db, a.organizer.id);
-      const theirs = makePlayer(ctx.db, b.organizer.id);
-
-      const ok = await ctx.http().post(`/api/admin/players/${own.id}/deactivate`).set(bearer(a.token));
-      expect(ok.status).toBe(200);
-
-      const res = await ctx.http().post(`/api/admin/players/${theirs.id}/deactivate`).set(bearer(a.token));
-      expect(res.status).toBe(404);
-      expect(res.body.error.code).toBe('NOT_FOUND');
-
-      const row = ctx.db.select().from(players).where(eq(players.id, theirs.id)).get();
-      expect(row?.active).toBe(true);
     });
   });
 
